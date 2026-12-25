@@ -1,0 +1,3 @@
+-keepattributes *Annotation*,Signature,InnerClasses,EnclosingMethod
+-keep class com.flowos17.launcher.model.** { *; }
+-dontwarn kotlin.**
