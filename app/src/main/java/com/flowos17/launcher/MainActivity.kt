@@ -90,8 +90,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
-        window.addFlags(WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS)
+        runCatching { enableEdgeToEdge() }
 
         val app = application as FlowOSApplication
         val laminar = app.laminarEngine
@@ -117,6 +116,17 @@ class MainActivity : ComponentActivity() {
             val realBadges by NotificationHub.badgeCounts.collectAsState()
             val scope = rememberCoroutineScope()
 
+            // Dynamically enable system wallpaper flag only when user opts in
+            LaunchedEffect(settings.useSystemWallpaper) {
+                runCatching {
+                    if (settings.useSystemWallpaper) {
+                        window.addFlags(WindowManager.LayoutParams.FLAG_SHOW_WALLPAPER)
+                    } else {
+                        window.clearFlags(WindowManager.LayoutParams.FLAG_SHOW_WALLPAPER)
+                    }
+                }
+            }
+
             // Re-profile device whenever user changes performance tier
             LaunchedEffect(settings.performanceTier) {
                 laminar.profileDevice(settings.performanceTier)
@@ -132,11 +142,11 @@ class MainActivity : ComponentActivity() {
                             if (dtSec > 0.001f) laminar.updateFpsSample(1f / dtSec)
                         }
                         lastFrameNs = frameTimeNanos
-                        Choreographer.getInstance().postFrameCallback(this)
+                        runCatching { Choreographer.getInstance().postFrameCallback(this) }
                     }
                 }
-                Choreographer.getInstance().postFrameCallback(cb)
-                onDispose { Choreographer.getInstance().removeFrameCallback(cb) }
+                runCatching { Choreographer.getInstance().postFrameCallback(cb) }
+                onDispose { runCatching { Choreographer.getInstance().removeFrameCallback(cb) } }
             }
 
             // Live clock tick

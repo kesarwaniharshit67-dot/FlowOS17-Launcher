@@ -42,43 +42,55 @@ class LaminarFlowEngine(private val context: Context) {
     }
 
     fun profileDevice(requestedTier: PerformanceTier): DeviceMetrics {
-        val am = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
-        val memInfo = ActivityManager.MemoryInfo()
-        am.getMemoryInfo(memInfo)
+        val metrics = try {
+            val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+            val memInfo = ActivityManager.MemoryInfo()
+            am?.getMemoryInfo(memInfo)
 
-        val totalRamMb = (memInfo.totalMem / (1024L * 1024L)).toInt()
-        val availRamMb = (memInfo.availMem / (1024L * 1024L)).toInt()
-        val cpuCores = Runtime.getRuntime().availableProcessors().coerceAtLeast(1)
-        val isLowRam = am.isLowRamDevice
-        val apiLevel = Build.VERSION.SDK_INT
+            val totalRamMb = (memInfo.totalMem / (1024L * 1024L)).toInt().coerceAtLeast(2048)
+            val availRamMb = (memInfo.availMem / (1024L * 1024L)).toInt().coerceAtLeast(512)
+            val cpuCores = Runtime.getRuntime().availableProcessors().coerceAtLeast(1)
+            val isLowRam = am?.isLowRamDevice ?: false
+            val apiLevel = Build.VERSION.SDK_INT
 
-        val refreshRate = try {
-            val dm = context.getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
-            val display = dm.getDisplay(Display.DEFAULT_DISPLAY)
-            display?.mode?.refreshRate ?: 60f
-        } catch (_: Throwable) {
-            60f
-        }
-
-        val resolved = if (requestedTier != PerformanceTier.AUTO) {
-            requestedTier
-        } else {
-            when {
-                isLowRam || totalRamMb < 4500 || apiLevel < Build.VERSION_CODES.Q -> PerformanceTier.FEATHER
-                totalRamMb >= 7500 && cpuCores >= 8 && apiLevel >= Build.VERSION_CODES.S -> PerformanceTier.FLAGSHIP
-                else -> PerformanceTier.BALANCED
+            val refreshRate = try {
+                val dm = context.getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager
+                val display = dm?.getDisplay(Display.DEFAULT_DISPLAY)
+                display?.mode?.refreshRate ?: 60f
+            } catch (_: Throwable) {
+                60f
             }
-        }
 
-        val metrics = DeviceMetrics(
-            totalRamMb = totalRamMb,
-            availableRamMb = availRamMb,
-            cpuCores = cpuCores,
-            refreshRateHz = refreshRate,
-            apiLevel = apiLevel,
-            isLowRamDevice = isLowRam,
-            resolvedTier = resolved
-        )
+            val resolved = if (requestedTier != PerformanceTier.AUTO) {
+                requestedTier
+            } else {
+                when {
+                    isLowRam || totalRamMb < 4500 || apiLevel < Build.VERSION_CODES.Q -> PerformanceTier.FEATHER
+                    totalRamMb >= 7500 && cpuCores >= 8 && apiLevel >= Build.VERSION_CODES.S -> PerformanceTier.FLAGSHIP
+                    else -> PerformanceTier.BALANCED
+                }
+            }
+
+            DeviceMetrics(
+                totalRamMb = totalRamMb,
+                availableRamMb = availRamMb,
+                cpuCores = cpuCores,
+                refreshRateHz = refreshRate,
+                apiLevel = apiLevel,
+                isLowRamDevice = isLowRam,
+                resolvedTier = resolved
+            )
+        } catch (_: Throwable) {
+            DeviceMetrics(
+                totalRamMb = 4096,
+                availableRamMb = 1536,
+                cpuCores = 4,
+                refreshRateHz = 60f,
+                apiLevel = Build.VERSION.SDK_INT,
+                isLowRamDevice = false,
+                resolvedTier = if (requestedTier == PerformanceTier.AUTO) PerformanceTier.BALANCED else requestedTier
+            )
+        }
         _deviceMetrics.value = metrics
         return metrics
     }

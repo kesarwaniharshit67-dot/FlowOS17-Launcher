@@ -137,7 +137,7 @@ fun Modifier.luminousGlass(
         }
     }
 
-    val shadowMod = if (elevation > 0.dp && cfg.resolvedTier != PerformanceTier.FEATHER) {
+    val shadowMod = if (elevation > 0.dp && cfg.resolvedTier != PerformanceTier.FEATHER && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
         Modifier.shadow(
             elevation = elevation,
             shape = shape,
@@ -169,9 +169,13 @@ fun Modifier.luminousBackdropBlur(radiusDp: Float): Modifier = composed {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             this.graphicsLayer {
                 val px = clamped * density
-                renderEffect = RenderEffect
-                    .createBlurEffect(px, px, Shader.TileMode.CLAMP)
-                    .asComposeRenderEffect()
+                if (px.isFinite() && px >= 1f) {
+                    renderEffect = runCatching {
+                        RenderEffect
+                            .createBlurEffect(px, px, Shader.TileMode.CLAMP)
+                            .asComposeRenderEffect()
+                    }.getOrNull()
+                }
             }
         } else {
             this
@@ -205,7 +209,8 @@ fun Modifier.touchFollowingLight(
         .drawWithContent {
             drawContent()
             val pos = touchOffset
-            if (pos != null) {
+            val safeRadius = radiusPx.coerceAtLeast(1f)
+            if (pos != null && pos.x.isFinite() && pos.y.isFinite()) {
                 drawCircle(
                     brush = Brush.radialGradient(
                         colors = listOf(
@@ -214,9 +219,9 @@ fun Modifier.touchFollowingLight(
                             Color.Transparent
                         ),
                         center = pos,
-                        radius = radiusPx
+                        radius = safeRadius
                     ),
-                    radius = radiusPx,
+                    radius = safeRadius,
                     center = pos
                 )
             }

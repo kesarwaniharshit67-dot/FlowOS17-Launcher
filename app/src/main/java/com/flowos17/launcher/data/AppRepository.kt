@@ -37,34 +37,40 @@ class AppRepository(
 
         val myPkg = context.packageName
         val apps = resolveInfos
-            .filter { it.activityInfo.packageName != myPkg }
+            .filter { it.activityInfo != null && it.activityInfo.packageName != myPkg }
             .distinctBy { "${it.activityInfo.packageName}/${it.activityInfo.name}" }
-            .map { info ->
-                val pkg = info.activityInfo.packageName
-                val act = info.activityInfo.name
-                val label = info.loadLabel(pm).toString().trim().ifEmpty { pkg }
-                val cacheKey = "$pkg/$act"
-                val cached = laminarEngine.getCachedIcon(cacheKey)
-                val iconBmp = cached ?: try {
-                    val drawable = info.loadIcon(pm)
-                    drawableToBitmap(drawable, 144).also {
-                        laminarEngine.putCachedIcon(cacheKey, it)
+            .mapNotNull { info ->
+                try {
+                    val pkg = info.activityInfo.packageName
+                    val act = info.activityInfo.name
+                    val label = runCatching { info.loadLabel(pm).toString().trim() }
+                        .getOrNull()
+                        .takeUnless { it.isNullOrEmpty() } ?: pkg.substringAfterLast('.')
+                    val cacheKey = "$pkg/$act"
+                    val cached = laminarEngine.getCachedIcon(cacheKey)
+                    val iconBmp = cached?.takeIf { !it.isRecycled && it.width > 0 } ?: try {
+                        val drawable = info.loadIcon(pm)
+                        drawableToBitmap(drawable, 128).also {
+                            laminarEngine.putCachedIcon(cacheKey, it)
+                        }
+                    } catch (_: Throwable) {
+                        null
                     }
+
+                    AppInfo(
+                        packageName = pkg,
+                        activityName = act,
+                        label = label,
+                        category = LaminarFlowEngine.classifyApp(pkg, label),
+                        accentColor = LaminarFlowEngine.accentForPackage(pkg),
+                        badgeCount = badgeCounts[pkg] ?: 0,
+                        isHidden = hiddenPackages.contains(pkg),
+                        launchCount = launchCounts[pkg] ?: 0,
+                        iconBitmap = iconBmp
+                    )
                 } catch (_: Throwable) {
                     null
                 }
-
-                AppInfo(
-                    packageName = pkg,
-                    activityName = act,
-                    label = label,
-                    category = LaminarFlowEngine.classifyApp(pkg, label),
-                    accentColor = LaminarFlowEngine.accentForPackage(pkg),
-                    badgeCount = badgeCounts[pkg] ?: 0,
-                    isHidden = hiddenPackages.contains(pkg),
-                    launchCount = launchCounts[pkg] ?: 0,
-                    iconBitmap = iconBmp
-                )
             }
             .sortedBy { it.label.lowercase() }
 

@@ -40,22 +40,37 @@ class SystemStatusRepository(private val context: Context) {
     }
 
     fun readSnapshot(): SystemSnapshot {
-        val batteryIntent = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
-        val level = batteryIntent?.getIntExtra(BatteryManager.EXTRA_LEVEL, 86) ?: 86
-        val scale = batteryIntent?.getIntExtra(BatteryManager.EXTRA_SCALE, 100)?.coerceAtLeast(1) ?: 100
-        val status = batteryIntent?.getIntExtra(BatteryManager.EXTRA_STATUS, -1) ?: -1
-        val isCharging = status == BatteryManager.BATTERY_STATUS_CHARGING ||
-            status == BatteryManager.BATTERY_STATUS_FULL
+        val (batteryPercent, isCharging) = try {
+            val batteryIntent = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+            val level = batteryIntent?.getIntExtra(BatteryManager.EXTRA_LEVEL, 86) ?: 86
+            val scale = batteryIntent?.getIntExtra(BatteryManager.EXTRA_SCALE, 100)?.coerceAtLeast(1) ?: 100
+            val status = batteryIntent?.getIntExtra(BatteryManager.EXTRA_STATUS, -1) ?: -1
+            val charging = status == BatteryManager.BATTERY_STATUS_CHARGING ||
+                status == BatteryManager.BATTERY_STATUS_FULL
+            ((level * 100) / scale).coerceIn(0, 100) to charging
+        } catch (_: Throwable) {
+            86 to false
+        }
 
-        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
-        val activeNet = cm.activeNetwork
-        val caps = cm.getNetworkCapabilities(activeNet)
-        val wifi = caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
-        val mobile = caps?.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) == true
+        val (wifi, mobile) = try {
+            val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            val activeNet = cm?.activeNetwork
+            val caps = if (activeNet != null) cm.getNetworkCapabilities(activeNet) else null
+            val hasWifi = caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
+            val hasMobile = caps?.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) == true
+            hasWifi to hasMobile
+        } catch (_: Throwable) {
+            true to true
+        }
 
-        val audio = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
-        val curVol = audio.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat()
-        val maxVol = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1).toFloat()
+        val volume = try {
+            val audio = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+            val curVol = audio?.getStreamVolume(AudioManager.STREAM_MUSIC)?.toFloat() ?: 5f
+            val maxVol = audio?.getStreamMaxVolume(AudioManager.STREAM_MUSIC)?.coerceAtLeast(1)?.toFloat() ?: 10f
+            (curVol / maxVol).coerceIn(0f, 1f)
+        } catch (_: Throwable) {
+            0.58f
+        }
 
         val bright = try {
             Settings.System.getInt(context.contentResolver, Settings.System.SCREEN_BRIGHTNESS) / 255f
@@ -64,14 +79,14 @@ class SystemStatusRepository(private val context: Context) {
         }
 
         return SystemSnapshot(
-            batteryPercent = ((level * 100) / scale).coerceIn(0, 100),
+            batteryPercent = batteryPercent,
             isCharging = isCharging,
             wifiConnected = wifi,
             mobileConnected = mobile,
             bluetoothOn = false,
             torchOn = torchEnabled,
             brightness = bright.coerceIn(0.05f, 1f),
-            volume = (curVol / maxVol).coerceIn(0f, 1f)
+            volume = volume
         )
     }
 

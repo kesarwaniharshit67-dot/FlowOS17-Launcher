@@ -443,7 +443,8 @@ fun AppIconTile(
             modifier = Modifier.size(iconSizeDp),
             contentAlignment = Alignment.Center
         ) {
-            if (app.iconBitmap != null) {
+            val safeBmp = app.iconBitmap?.takeIf { !it.isRecycled && it.width > 0 && it.height > 0 }
+            if (safeBmp != null) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -457,7 +458,7 @@ fun AppIconTile(
                         .touchFollowingLight(glowColor = Color.White, radiusPx = 120f)
                 ) {
                     Image(
-                        bitmap = app.iconBitmap.asImageBitmap(),
+                        bitmap = safeBmp.asImageBitmap(),
                         contentDescription = app.label,
                         modifier = Modifier
                             .fillMaxSize()

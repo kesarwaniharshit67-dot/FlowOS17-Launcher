@@ -101,6 +101,7 @@ fun MountainWayWallpaper(
     Canvas(modifier = modifier.fillMaxSize()) {
         val w = size.width
         val h = size.height
+        if (w <= 1f || h <= 1f) return@Canvas
 
         // Sky gradient
         drawRect(
@@ -117,24 +118,26 @@ fun MountainWayWallpaper(
         }
         val driftX = sin(phase * Math.PI * 2.0).toFloat() * w * 0.04f
         val orbCenter = Offset(w * 0.72f + driftX, h * 0.24f)
+        val orbRadius = (w * 0.65f).coerceAtLeast(1f)
         drawCircle(
             brush = Brush.radialGradient(
                 colors = listOf(orbColor.copy(alpha = 0.48f), orbColor.copy(alpha = 0.14f), Color.Transparent),
                 center = orbCenter,
-                radius = w * 0.65f
+                radius = orbRadius
             ),
-            radius = w * 0.65f,
+            radius = orbRadius,
             center = orbCenter
         )
 
         // Secondary mint/violet ribbon for depth
+        val secondaryRadius = (w * 0.58f).coerceAtLeast(1f)
         drawCircle(
             brush = Brush.radialGradient(
                 colors = listOf(Color(0xFF8C6BFF).copy(alpha = 0.26f), Color.Transparent),
                 center = Offset(w * 0.22f - driftX * 0.8f, h * 0.36f),
-                radius = w * 0.58f
+                radius = secondaryRadius
             ),
-            radius = w * 0.58f,
+            radius = secondaryRadius,
             center = Offset(w * 0.22f - driftX * 0.8f, h * 0.36f)
         )
 
