@@ -1,6 +1,14 @@
 # FlowOS 17.1 — Living Flow OS Launcher (Android 10+ / ≤2GB RAM Tuned)
 
+[![Release](https://img.shields.io/github/v/release/kesarwaniharshit67-dot/FlowOS17-Launcher?color=28D5A8&label=Release)](https://github.com/kesarwaniharshit67-dot/FlowOS17-Launcher/releases/tag/v17.1.0)
+[![Android 10+](https://img.shields.io/badge/Android-10%2B%20(API%2029%2B)-3DDC84?logo=android&logoColor=white)](https://github.com/kesarwaniharshit67-dot/FlowOS17-Launcher/releases/tag/v17.1.0)
+[![Kotlin](https://img.shields.io/badge/Kotlin-1.9.24-7F52FF?logo=kotlin&logoColor=white)](https://kotlinlang.org)
+[![Jetpack Compose](https://img.shields.io/badge/Jetpack%20Compose-Material%203-4285F4?logo=jetpackcompose&logoColor=white)](https://developer.android.com/jetpack/compose)
+[![APK Size](https://img.shields.io/badge/APK%20Size-2.3%20MB%20(R8)-8B5CF6)](https://drive.google.com/file/d/1vQR3uUQEJYjs53RGoA77ED7E62JZB_a6/view)
+
 A native Android OS Launcher (Kotlin + Jetpack Compose + Material 3) modeled on **ColorOS 17's Living Flow Design**, rebuilt in **v17.1.0** for **Android 10+ (API 29+)** including **entry-level ≤2GB RAM phones** without compromising flagship glass visuals, customization, or animations.
+
+> **Download Signed APK (2.3 MB)**: [FlowOS17-Launcher-v17.1.0-Android10plus-2GB.apk (Google Drive)](https://drive.google.com/file/d/1vQR3uUQEJYjs53RGoA77ED7E62JZB_a6/view) • [GitHub Release v17.1.0](https://github.com/kesarwaniharshit67-dot/FlowOS17-Launcher/releases/tag/v17.1.0)
 
 ## Core Engines
 
