@@ -9,10 +9,10 @@ android {
 
     defaultConfig {
         applicationId = "com.flowos17.launcher"
-        minSdk = 33
+        minSdk = 29
         targetSdk = 34
-        versionCode = 3
-        versionName = "17.0.2"
+        versionCode = 4
+        versionName = "17.1.0"
 
         vectorDrawables {
             useSupportLibrary = true

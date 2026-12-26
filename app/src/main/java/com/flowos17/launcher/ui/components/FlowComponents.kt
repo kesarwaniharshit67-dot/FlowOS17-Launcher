@@ -42,12 +42,14 @@ import androidx.compose.material.icons.rounded.DirectionsSubway
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.LocalShipping
 import androidx.compose.material.icons.rounded.MusicNote
-import androidx.compose.material.icons.rounded.OpenInNew
-import androidx.compose.material.icons.rounded.PhoneInTalk
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.SportsEsports
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.Wifi
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.material3.Icon
@@ -240,7 +242,7 @@ fun LiveAlertCapsule(
         LiveAlertType.TIMER -> Icons.Rounded.Timer
         LiveAlertType.TRAIN_PNR -> Icons.Rounded.DirectionsSubway
         LiveAlertType.DELIVERY -> Icons.Rounded.LocalShipping
-        LiveAlertType.CALL -> Icons.Rounded.PhoneInTalk
+        LiveAlertType.GAME_BOOST -> Icons.Rounded.SportsEsports
     }
 
     Row(
@@ -304,8 +306,7 @@ fun LiveAlertCapsule(
 
 /**
  * ColorOS 17 Living Clock:
- * Transitions gracefully between AOD, Lock Screen, and Home Screen with 3 font styles,
- * subtle frosted glass + contour glow, and weather-synced accents.
+ * Transitions gracefully between AOD, Lock Screen, and Home Screen with 5 font styles.
  */
 @Composable
 fun LivingClockWidget(
@@ -348,54 +349,50 @@ fun LivingClockWidget(
                             Modifier
                                 .luminousGlass(
                                     shape = RoundedCornerShape(28.dp),
-                                    alphaOverride = 0.16f,
+                                    alphaOverride = 0.18f,
                                     accentGlow = accentColor,
                                     elevation = 0.dp
                                 )
                                 .padding(horizontal = 20.dp, vertical = 6.dp)
                         } else Modifier
                     ) {
-                        Text(
-                            text = hour,
-                            color = textColor,
-                            fontSize = (62f * scale).sp,
-                            fontWeight = FontWeight.Light,
-                            letterSpacing = (-2).sp
-                        )
-                        Text(
-                            text = ":",
-                            color = accentColor.copy(alpha = if (isAod) 0.6f else 0.95f),
-                            fontSize = (52f * scale).sp,
-                            fontWeight = FontWeight.Thin,
-                            modifier = Modifier.offset(y = (-4).dp)
-                        )
-                        Text(
-                            text = minute,
-                            color = textColor,
-                            fontSize = (62f * scale).sp,
-                            fontWeight = FontWeight.Medium,
-                            letterSpacing = (-2).sp
-                        )
+                        Text(hour, color = textColor, fontSize = (62f * scale).sp, fontWeight = FontWeight.Light, letterSpacing = (-2).sp)
+                        Text(":", color = accentColor.copy(alpha = if (isAod) 0.6f else 0.95f), fontSize = (52f * scale).sp, fontWeight = FontWeight.Thin, modifier = Modifier.offset(y = (-4).dp))
+                        Text(minute, color = textColor, fontSize = (62f * scale).sp, fontWeight = FontWeight.Medium, letterSpacing = (-2).sp)
                     }
                 }
                 LivingClockStyle.FLUX_BOLD -> {
-                    Text(
-                        text = "$hour:$minute",
-                        color = textColor,
-                        fontSize = (66f * scale).sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        letterSpacing = (-3).sp
-                    )
+                    Text("$hour:$minute", color = textColor, fontSize = (66f * scale).sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-3).sp)
                 }
                 LivingClockStyle.MINIMAL_SOFT -> {
-                    Text(
-                        text = "$hour:$minute",
-                        color = textColor,
-                        fontSize = (58f * scale).sp,
-                        fontWeight = FontWeight.Normal,
-                        fontFamily = FontFamily.SansSerif,
-                        letterSpacing = 2.sp
-                    )
+                    Text("$hour:$minute", color = textColor, fontSize = (58f * scale).sp, fontWeight = FontWeight.Normal, fontFamily = FontFamily.SansSerif, letterSpacing = 2.sp)
+                }
+                LivingClockStyle.MINIMAL_SPLIT -> {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(hour, color = textColor, fontSize = (54f * scale).sp, fontWeight = FontWeight.Black, lineHeight = (50f * scale).sp)
+                        Text(minute, color = accentColor, fontSize = (54f * scale).sp, fontWeight = FontWeight.Light, lineHeight = (50f * scale).sp)
+                    }
+                }
+                LivingClockStyle.CYBER_NEON -> {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = if (!isAod) {
+                            Modifier
+                                .luminousGlass(
+                                    shape = RoundedCornerShape(16.dp),
+                                    tint = Color(0xFF140D2E),
+                                    alphaOverride = 0.56f,
+                                    accentGlow = Color(0xFFF43F5E),
+                                    strongRim = true,
+                                    elevation = 0.dp
+                                )
+                                .padding(horizontal = 20.dp, vertical = 6.dp)
+                        } else Modifier
+                    ) {
+                        Text(hour, color = Color(0xFFF43F5E), fontSize = (60f * scale).sp, fontWeight = FontWeight.Black, fontFamily = FontFamily.Monospace)
+                        Text(":", color = Color(0xFF8B5CF6), fontSize = (52f * scale).sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
+                        Text(minute, color = Color(0xFF4CFFD0), fontSize = (60f * scale).sp, fontWeight = FontWeight.Black, fontFamily = FontFamily.Monospace)
+                    }
                 }
             }
         }
@@ -403,8 +400,8 @@ fun LivingClockWidget(
 }
 
 /**
- * Light Shadow App Icon tile with real Android bitmap OR sleek luminous vector glyph.
- * Includes Flexible Feedback spring squish/tilt and unread notification badge.
+ * Light Shadow App Icon tile with real Android bitmap OR luminous glyph.
+ * Supports adaptive Monochrome tint mode, Flexible Feedback spring tilt, and unread badge.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -421,6 +418,11 @@ fun AppIconTile(
     val haptic = LocalHapticFeedback.current
     val shape = remember(shapeStyle, iconSizeDp) {
         RoundedCornerShape(iconSizeDp * shapeStyle.cornerFraction)
+    }
+    val monoFilter = remember(cfg.monochromeIcons) {
+        if (cfg.monochromeIcons) {
+            ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0.08f) })
+        } else null
     }
 
     Column(
@@ -450,9 +452,9 @@ fun AppIconTile(
                         .fillMaxSize()
                         .luminousGlass(
                             shape = shape,
-                            tint = app.accentColor,
-                            alphaOverride = 0.12f,
-                            accentGlow = app.accentColor,
+                            tint = if (cfg.monochromeIcons) cfg.accentColor else app.accentColor,
+                            alphaOverride = if (cfg.monochromeIcons) 0.24f else 0.12f,
+                            accentGlow = if (cfg.monochromeIcons) cfg.accentColor else app.accentColor,
                             elevation = 6.dp
                         )
                         .touchFollowingLight(glowColor = Color.White, radiusPx = 120f)
@@ -460,6 +462,7 @@ fun AppIconTile(
                     Image(
                         bitmap = safeBmp.asImageBitmap(),
                         contentDescription = app.label,
+                        colorFilter = monoFilter,
                         modifier = Modifier
                             .fillMaxSize()
                             .clip(shape)
@@ -655,7 +658,7 @@ fun AppContextMenuDialog(
                     Text(app.category.label, color = app.accentColor, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                 }
             }
-            ContextMenuRow(Icons.Rounded.OpenInNew, "Open App", Color.White, onOpen)
+            ContextMenuRow(Icons.AutoMirrored.Rounded.OpenInNew, "Open App", Color.White, onOpen)
             ContextMenuRow(Icons.Rounded.Info, "App Info", Color(0xFF7BB7FF), onAppInfo)
             ContextMenuRow(
                 icon = if (app.isHidden) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff,

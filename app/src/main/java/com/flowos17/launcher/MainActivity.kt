@@ -1,5 +1,6 @@
 package com.flowos17.launcher
 
+import android.content.ComponentCallbacks2
 import android.content.Intent
 import android.os.Bundle
 import android.provider.Settings
@@ -32,7 +33,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -48,6 +48,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.flowos17.launcher.data.AppRepository
 import com.flowos17.launcher.data.LauncherPrefs
 import com.flowos17.launcher.data.SystemStatusRepository
@@ -62,23 +65,29 @@ import com.flowos17.launcher.model.ActiveOverlay
 import com.flowos17.launcher.model.AppInfo
 import com.flowos17.launcher.model.FolderSize
 import com.flowos17.launcher.model.HomeFolder
+import com.flowos17.launcher.model.LauncherSettings
 import com.flowos17.launcher.model.LiveAlertItem
 import com.flowos17.launcher.model.LiveAlertType
 import com.flowos17.launcher.model.NotificationCardItem
+import com.flowos17.launcher.security.PinVaultCrypto
 import com.flowos17.launcher.service.NotificationHub
 import com.flowos17.launcher.ui.components.AppContextMenuDialog
 import com.flowos17.launcher.ui.components.ColorOSStatusBar
+import com.flowos17.launcher.ui.components.PinVaultDialog
 import com.flowos17.launcher.ui.components.formatNowDate
 import com.flowos17.launcher.ui.components.formatNowTime
 import com.flowos17.launcher.ui.controlcenter.ControlCenterOverlay
 import com.flowos17.launcher.ui.drawer.AppDrawerSheet
+import com.flowos17.launcher.ui.gamemode.GameSpaceOverlay
 import com.flowos17.launcher.ui.home.FluxHomeScreen
 import com.flowos17.launcher.ui.lockscreen.FluxLockScreen
 import com.flowos17.launcher.ui.settings.LauncherSettingsSheet
 import com.flowos17.launcher.ui.shelf.SmartShelfScreen
 import com.flowos17.launcher.ui.theme.MountainWayWallpaper
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
 
@@ -87,6 +96,9 @@ class MainActivity : ComponentActivity() {
     private lateinit var sysRepo: SystemStatusRepository
 
     private var activeOverlayState = mutableStateOf(ActiveOverlay.NONE)
+    private var contextMenuAppState = mutableStateOf<AppInfo?>(null)
+    private var showPinUnlockState = mutableStateOf(false)
+    private var showPinSetupState = mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -100,21 +112,67 @@ class MainActivity : ComponentActivity() {
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
-                // Real launcher behavior: back returns to Home instead of finishing activity
-                if (activeOverlayState.value != ActiveOverlay.NONE) {
-                    activeOverlayState.value = ActiveOverlay.NONE
+                when {
+                    showPinUnlockState.value -> showPinUnlockState.value = false
+                    showPinSetupState.value -> showPinSetupState.value = false
+                    contextMenuAppState.value != null -> contextMenuAppState.value = null
+                    activeOverlayState.value != ActiveOverlay.NONE -> activeOverlayState.value = ActiveOverlay.NONE
                 }
             }
         })
 
         setContent {
-            val settings by prefs.settingsFlow.collectAsState(initial = com.flowos17.launcher.model.LauncherSettings())
+            val settings by prefs.settingsFlow.collectAsState(initial = LauncherSettings())
             val hiddenApps by prefs.hiddenAppsFlow.collectAsState(initial = emptySet())
+            val pinnedGames by prefs.pinnedGamesFlow.collectAsState(initial = emptySet())
             val metrics by laminar.deviceMetrics.collectAsState()
             val liveFps by laminar.liveFps.collectAsState()
             val realNotifications by NotificationHub.notifications.collectAsState()
             val realBadges by NotificationHub.badgeCounts.collectAsState()
             val scope = rememberCoroutineScope()
+            val lifecycleOwner = LocalLifecycleOwner.current
+
+            var overlay by activeOverlayState
+            var contextMenuApp by contextMenuAppState
+            var showPinUnlock by showPinUnlockState
+            var showPinSetup by showPinSetupState
+            var vaultUnlocked by remember { mutableStateOf(false) }
+            var pinError by remember { mutableStateOf<String?>(null) }
+            var pinSetupStep by remember { mutableIntStateOf(1) }
+            var pinFirstEntry by remember { mutableStateOf("") }
+            var isResumed by remember { mutableStateOf(true) }
+
+            var timeText by remember { mutableStateOf(formatNowTime()) }
+            var dateText by remember { mutableStateOf(formatNowDate()) }
+            var sysSnap by remember { mutableStateOf(sysRepo.readSnapshot()) }
+
+            // Pause animations, Choreographer FPS sampling & lock Vault when backgrounded
+            DisposableEffect(lifecycleOwner, settings.performanceTier) {
+                val observer = LifecycleEventObserver { _, event ->
+                    when (event) {
+                        Lifecycle.Event.ON_RESUME -> {
+                            isResumed = true
+                            sysSnap = sysRepo.readSnapshot()
+                            laminar.refreshRamStats(settings.performanceTier)
+                        }
+                        Lifecycle.Event.ON_PAUSE -> {
+                            isResumed = false
+                            vaultUnlocked = false
+                            showPinUnlock = false
+                        }
+                        else -> Unit
+                    }
+                }
+                lifecycleOwner.lifecycle.addObserver(observer)
+                onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+            }
+
+            // Re-lock App Vault whenever drawer is closed
+            LaunchedEffect(overlay) {
+                if (overlay != ActiveOverlay.APP_DRAWER) {
+                    vaultUnlocked = false
+                }
+            }
 
             // Dynamically enable system wallpaper flag only when user opts in
             LaunchedEffect(settings.useSystemWallpaper) {
@@ -132,30 +190,30 @@ class MainActivity : ComponentActivity() {
                 laminar.profileDevice(settings.performanceTier)
             }
 
-            // Frame Choreographer FPS telemetry for Laminar Flow Engine
-            DisposableEffect(Unit) {
-                var lastFrameNs = 0L
-                val cb = object : Choreographer.FrameCallback {
-                    override fun doFrame(frameTimeNanos: Long) {
-                        if (lastFrameNs != 0L) {
-                            val dtSec = (frameTimeNanos - lastFrameNs) / 1_000_000_000f
-                            if (dtSec > 0.001f) laminar.updateFpsSample(1f / dtSec)
+            // Frame Choreographer FPS telemetry (only while resumed to spare 2GB RAM CPUs)
+            DisposableEffect(isResumed) {
+                if (!isResumed) {
+                    onDispose {}
+                } else {
+                    var lastFrameNs = 0L
+                    val cb = object : Choreographer.FrameCallback {
+                        override fun doFrame(frameTimeNanos: Long) {
+                            if (lastFrameNs != 0L) {
+                                val dtSec = (frameTimeNanos - lastFrameNs) / 1_000_000_000f
+                                if (dtSec > 0.001f) laminar.updateFpsSample(1f / dtSec)
+                            }
+                            lastFrameNs = frameTimeNanos
+                            runCatching { Choreographer.getInstance().postFrameCallback(this) }
                         }
-                        lastFrameNs = frameTimeNanos
-                        runCatching { Choreographer.getInstance().postFrameCallback(this) }
                     }
+                    runCatching { Choreographer.getInstance().postFrameCallback(cb) }
+                    onDispose { runCatching { Choreographer.getInstance().removeFrameCallback(cb) } }
                 }
-                runCatching { Choreographer.getInstance().postFrameCallback(cb) }
-                onDispose { runCatching { Choreographer.getInstance().removeFrameCallback(cb) } }
             }
 
-            // Live clock tick
-            var timeText by remember { mutableStateOf(formatNowTime()) }
-            var dateText by remember { mutableStateOf(formatNowDate()) }
-            var sysSnap by remember { mutableStateOf(sysRepo.readSnapshot()) }
-
-            LaunchedEffect(Unit) {
-                while (true) {
+            // Live clock & device status polling (paused when backgrounded)
+            LaunchedEffect(isResumed) {
+                while (isResumed) {
                     timeText = formatNowTime()
                     dateText = formatNowDate()
                     sysSnap = sysRepo.readSnapshot()
@@ -164,8 +222,8 @@ class MainActivity : ComponentActivity() {
             }
 
             var apps by remember { mutableStateOf<List<AppInfo>>(emptyList()) }
-            LaunchedEffect(hiddenApps, realBadges) {
-                apps = appRepo.loadInstalledApps(hiddenApps, realBadges)
+            LaunchedEffect(hiddenApps, pinnedGames, realBadges, settings.performanceTier) {
+                apps = appRepo.loadInstalledApps(hiddenApps, pinnedGames, realBadges)
             }
 
             var folders by remember {
@@ -182,8 +240,6 @@ class MainActivity : ComponentActivity() {
                 )
             }
 
-            var overlay by activeOverlayState
-            var contextMenuApp by remember { mutableStateOf<AppInfo?>(null) }
             var wifiOn by remember { mutableStateOf(sysSnap.wifiConnected) }
             var mobileOn by remember { mutableStateOf(sysSnap.mobileConnected) }
             var bluetoothOn by remember { mutableStateOf(sysSnap.bluetoothOn) }
@@ -191,46 +247,63 @@ class MainActivity : ComponentActivity() {
             var brightness by remember { mutableStateOf(sysSnap.brightness) }
             var volume by remember { mutableStateOf(sysSnap.volume) }
 
-            // Demo + Live Alerts cycle
-            val liveAlerts = remember(sysSnap.isCharging, sysSnap.batteryPercent) {
+            val accentColor = remember(settings.accentColorHex) { Color(settings.accentColorHex) }
+
+            // Demo + Live Alerts cycle including AI Game Space readiness
+            val liveAlerts = remember(sysSnap.isCharging, sysSnap.batteryPercent, metrics.ramReadyScore, settings.gameModeProfile) {
                 listOf(
-                    LiveAlertItem("m1", LiveAlertType.MUSIC, "Midnight Flow", "ColorOS Audio • Lossless", "Playing", 0.56f, Color(0xFF4CFFD0)),
+                    LiveAlertItem("m1", LiveAlertType.MUSIC, "Midnight Flow", "Flow Audio • Lossless", "Playing", 0.56f, accentColor),
+                    LiveAlertItem("g1", LiveAlertType.GAME_BOOST, "Game Space • ${settings.gameModeProfile.label}", "RAM-Ready ${metrics.ramReadyScore}% • ${metrics.availableRamMb}MB free", "${metrics.ramReadyScore}%", metrics.ramReadyScore / 100f, Color(0xFF8B5CF6)),
                     LiveAlertItem("t1", LiveAlertType.TRAIN_PNR, "12952 Rajdhani", "On time • Plat 4 • 28m", "PNR", 0.72f, Color(0xFF4C9AFF)),
-                    LiveAlertItem("c1", LiveAlertType.CHARGING, "SuperVOOC Fast Charge", "${sysSnap.batteryPercent}% • Luminous Bar", "${sysSnap.batteryPercent}%", sysSnap.batteryPercent / 100f, Color(0xFF34E89E))
+                    LiveAlertItem("c1", LiveAlertType.CHARGING, "SuperVOOC Charge", "${sysSnap.batteryPercent}% • Luminous Bar", "${sysSnap.batteryPercent}%", sysSnap.batteryPercent / 100f, Color(0xFF34E89E))
                 )
             }
             var alertIdx by remember { mutableIntStateOf(0) }
             val currentAlert = liveAlerts[alertIdx % liveAlerts.size]
 
-            // Notifications list (falls back cleanly to realistic sample cards if permission not yet granted)
-            val displayNotifications = remember(realNotifications) {
+            // Notifications list (falls back cleanly if Notification Access not granted)
+            val displayNotifications = remember(realNotifications, metrics.resolvedTier, accentColor) {
                 if (realNotifications.isNotEmpty()) realNotifications else listOf(
-                    NotificationCardItem("n1", "com.whatsapp", "WhatsApp", "Arjun", "ColorOS 17 animations look insane!", "Now", Color(0xFF25D366)),
-                    NotificationCardItem("n2", "com.coloros.system", "Laminar Flow", "Optimized", "Running smoothly on ${metrics.resolvedTier.displayName}", "2m", Color(0xFF4CFFD0)),
+                    NotificationCardItem("n1", "com.whatsapp", "WhatsApp", "Arjun", "FlowOS 17.1 animations look super smooth!", "Now", Color(0xFF25D366)),
+                    NotificationCardItem("n2", "com.flowos17.system", "Laminar Flow", "Android 10+ Tuned", "Active: ${metrics.resolvedTier.displayName} • ${metrics.availableRamMb}MB free", "2m", accentColor),
                     NotificationCardItem("n3", "com.spotify.music", "Spotify", "Daily Mix 1", "Now playing • Midnight Flow", "5m", Color(0xFF1DB954))
                 )
             }
 
-            val luminousConfig = remember(settings, metrics) {
+            val luminousConfig = remember(settings, metrics, accentColor) {
                 LuminousConfig(
                     resolvedTier = metrics.resolvedTier,
                     contourGlowEnabled = settings.contourGlowEnabled,
                     progressiveBlurEnabled = settings.progressiveBlurEnabled,
+                    bakedGlassEnabled = settings.bakedGlassEnabled,
+                    glassOpacity = settings.glassOpacity,
+                    blurRadius = settings.blurRadius,
+                    accentColor = accentColor,
                     darkMode = settings.darkMode,
                     animationSpeed = settings.animationSpeed,
+                    reducedMotion = settings.reducedMotion,
+                    monochromeIcons = settings.monochromeIcons,
                     refreshRateHz = metrics.refreshRateHz
                 )
             }
 
+            val isAnimating = isResumed && (overlay == ActiveOverlay.NONE || overlay == ActiveOverlay.LOCK_SCREEN)
+            val shouldBlurBg = overlay != ActiveOverlay.NONE && overlay != ActiveOverlay.LOCK_SCREEN
+
             ProvideLuminousEngine(luminousConfig) {
                 Box(modifier = Modifier.fillMaxSize()) {
-                    // Backdrop: real Android wallpaper behind window OR built-in Mountain Way dynamic weather wallpaper
-                    val shouldBlurBg = overlay != ActiveOverlay.NONE && overlay != ActiveOverlay.LOCK_SCREEN
+                    // Dual-Pipeline Backdrop: pre-baked ~9KB StackBlur when overlays open on 2GB/Android 10+
                     if (!settings.useSystemWallpaper) {
                         MountainWayWallpaper(
                             theme = settings.weatherTheme,
-                            dimAmount = if (shouldBlurBg) 0.25f else 0f,
-                            modifier = Modifier.luminousBackdropBlur(if (shouldBlurBg) 22f else 0f)
+                            dimAmount = if (shouldBlurBg) 0.28f else 0f,
+                            useBakedBackdrop = shouldBlurBg,
+                            isAnimating = isAnimating,
+                            modifier = if (shouldBlurBg && !luminousConfig.useBakedBlur) {
+                                Modifier.luminousBackdropBlur(22f)
+                            } else {
+                                Modifier
+                            }
                         )
                     }
 
@@ -240,7 +313,7 @@ class MainActivity : ComponentActivity() {
                             .fillMaxSize()
                             .windowInsetsPadding(WindowInsets.systemBars)
                     ) {
-                        if (overlay != ActiveOverlay.LOCK_SCREEN) {
+                        if (overlay != ActiveOverlay.LOCK_SCREEN && overlay != ActiveOverlay.GAME_SPACE) {
                             ColorOSStatusBar(
                                 timeText = timeText,
                                 batteryPercent = sysSnap.batteryPercent,
@@ -268,6 +341,7 @@ class MainActivity : ComponentActivity() {
                                 onOpenDrawer = { overlay = ActiveOverlay.APP_DRAWER },
                                 onOpenShelf = { overlay = ActiveOverlay.SHELF },
                                 onOpenControlCenter = { overlay = ActiveOverlay.CONTROL_CENTER },
+                                onOpenGameSpace = { overlay = ActiveOverlay.GAME_SPACE },
                                 onOpenLockScreen = { overlay = ActiveOverlay.LOCK_SCREEN },
                                 onOpenSettings = { overlay = ActiveOverlay.SETTINGS },
                                 onUpdateSettings = { updated ->
@@ -280,7 +354,12 @@ class MainActivity : ComponentActivity() {
                                 onToggleFolderSize = { folderId ->
                                     folders = folders.map { f ->
                                         if (f.id == folderId) {
-                                            f.copy(size = if (f.size == FolderSize.LARGE_2X2) FolderSize.STANDARD_1X1 else FolderSize.LARGE_2X2)
+                                            val nextSize = when (f.size) {
+                                                FolderSize.LARGE_2X2 -> FolderSize.WIDE_2X1
+                                                FolderSize.WIDE_2X1 -> FolderSize.STANDARD_1X1
+                                                FolderSize.STANDARD_1X1 -> FolderSize.LARGE_2X2
+                                            }
+                                            f.copy(size = nextSize)
                                         } else f
                                     }
                                 },
@@ -309,7 +388,13 @@ class MainActivity : ComponentActivity() {
                                     accentGlow = currentAlert.accentColor,
                                     strongRim = true
                                 )
-                                .clickable { alertIdx = (alertIdx + 1) % liveAlerts.size }
+                                .clickable {
+                                    if (currentAlert.type == LiveAlertType.GAME_BOOST) {
+                                        overlay = ActiveOverlay.GAME_SPACE
+                                    } else {
+                                        alertIdx = (alertIdx + 1) % liveAlerts.size
+                                    }
+                                }
                                 .padding(18.dp)
                         ) {
                             Row(
@@ -318,22 +403,36 @@ class MainActivity : ComponentActivity() {
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text("FLUID CLOUD • LIVE ALERT", color = currentAlert.accentColor, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                                Text(
-                                    "Close",
-                                    color = Color.White.copy(alpha = 0.72f),
-                                    fontSize = 11.5.sp,
-                                    modifier = Modifier.clickable { overlay = ActiveOverlay.NONE }
-                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                    if (currentAlert.type == LiveAlertType.GAME_BOOST) {
+                                        Text(
+                                            "Next",
+                                            color = Color.White.copy(alpha = 0.65f),
+                                            fontSize = 11.5.sp,
+                                            modifier = Modifier.clickable { alertIdx = (alertIdx + 1) % liveAlerts.size }
+                                        )
+                                    }
+                                    Text(
+                                        "Close",
+                                        color = Color.White.copy(alpha = 0.72f),
+                                        fontSize = 11.5.sp,
+                                        modifier = Modifier.clickable { overlay = ActiveOverlay.NONE }
+                                    )
+                                }
                             }
                             Spacer(modifier = Modifier.height(6.dp))
                             Text(currentAlert.title, color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold)
                             Text(currentAlert.subtitle, color = Color.White.copy(alpha = 0.76f), fontSize = 12.5.sp)
                             Spacer(modifier = Modifier.height(8.dp))
-                            Text("Tap card to switch active capsule", color = Color.White.copy(alpha = 0.50f), fontSize = 10.5.sp)
+                            Text(
+                                if (currentAlert.type == LiveAlertType.GAME_BOOST) "Tap card to open AI Game Space" else "Tap card to switch active capsule",
+                                color = Color.White.copy(alpha = 0.50f),
+                                fontSize = 10.5.sp
+                            )
                         }
                     }
 
-                    // App Drawer overlay
+                    // App Drawer overlay (with SafeCalc inline math + PIN-locked Vault tab)
                     AnimatedVisibility(
                         visible = overlay == ActiveOverlay.APP_DRAWER,
                         enter = slideInVertically(initialOffsetY = { it / 2 }, animationSpec = flexibleSpring(settings.animationSpeed)) + fadeIn(),
@@ -342,6 +441,17 @@ class MainActivity : ComponentActivity() {
                         AppDrawerSheet(
                             apps = apps,
                             settings = settings,
+                            vaultUnlocked = vaultUnlocked,
+                            onRequestVaultUnlock = {
+                                pinError = null
+                                if (settings.vaultPinHash.isBlank()) {
+                                    pinSetupStep = 1
+                                    pinFirstEntry = ""
+                                    showPinSetup = true
+                                } else {
+                                    showPinUnlock = true
+                                }
+                            },
                             onLaunchApp = {
                                 appRepo.launchApp(it)
                                 overlay = ActiveOverlay.NONE
@@ -354,7 +464,7 @@ class MainActivity : ComponentActivity() {
                         )
                     }
 
-                    // Control Center / Notification Center
+                    // Upgraded Control Center / Notification Center
                     AnimatedVisibility(
                         visible = overlay == ActiveOverlay.CONTROL_CENTER || overlay == ActiveOverlay.NOTIFICATION_CENTER,
                         enter = slideInVertically(initialOffsetY = { -it / 2 }, animationSpec = flexibleSpring(settings.animationSpeed)) + fadeIn(),
@@ -369,6 +479,7 @@ class MainActivity : ComponentActivity() {
                             darkModeOn = settings.darkMode,
                             brightness = brightness,
                             volume = volume,
+                            metrics = metrics,
                             notifications = displayNotifications,
                             onToggleWifi = {
                                 wifiOn = !wifiOn
@@ -387,6 +498,11 @@ class MainActivity : ComponentActivity() {
                             onVolumeChange = {
                                 volume = it
                                 sysRepo.setMediaVolume(it)
+                            },
+                            onOpenGameSpace = { overlay = ActiveOverlay.GAME_SPACE },
+                            onTrimMemory = {
+                                laminar.aggressiveGameBoostTrim()
+                                laminar.refreshRamStats(settings.performanceTier)
                             },
                             onOpenSettings = { overlay = ActiveOverlay.SETTINGS },
                             onClearNotifications = { NotificationHub.clearAllBadges() },
@@ -407,10 +523,49 @@ class MainActivity : ComponentActivity() {
                             liveFps = liveFps,
                             cachePercent = laminar.cacheUsagePercent(),
                             onOptimizeMemory = {
-                                laminar.trimMemory(android.content.ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN)
+                                laminar.trimMemory(ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN)
                                 laminar.refreshRamStats(settings.performanceTier)
                             },
                             onLaunchApp = { appRepo.launchApp(it) },
+                            onDismiss = { overlay = ActiveOverlay.NONE }
+                        )
+                    }
+
+                    // AI Game Space Overlay (Zero-Root Honest RAM Optimizer)
+                    AnimatedVisibility(
+                        visible = overlay == ActiveOverlay.GAME_SPACE,
+                        enter = scaleIn(initialScale = 0.94f, animationSpec = flexibleSpring(settings.animationSpeed)) + fadeIn(),
+                        exit = scaleOut(targetScale = 0.95f) + fadeOut()
+                    ) {
+                        GameSpaceOverlay(
+                            allApps = apps,
+                            settings = settings,
+                            metrics = metrics,
+                            liveFps = liveFps,
+                            cacheKb = laminar.cacheSizeKb(),
+                            onSelectProfile = { profile ->
+                                scope.launch { prefs.saveSettings(settings.copy(gameModeProfile = profile)) }
+                            },
+                            onTogglePinGame = { pkg ->
+                                scope.launch { prefs.togglePinnedGame(pkg) }
+                            },
+                            onBoostAndLaunch = { gameApp ->
+                                laminar.aggressiveGameBoostTrim()
+                                laminar.refreshRamStats(settings.performanceTier)
+                                scope.launch {
+                                    prefs.saveSettings(settings.copy(gameBoostCount = settings.gameBoostCount + 1))
+                                }
+                                overlay = ActiveOverlay.NONE
+                                appRepo.launchApp(gameApp)
+                            },
+                            onBoostNow = {
+                                laminar.aggressiveGameBoostTrim()
+                                laminar.refreshRamStats(settings.performanceTier)
+                                scope.launch {
+                                    prefs.saveSettings(settings.copy(gameBoostCount = settings.gameBoostCount + 1))
+                                }
+                            },
+                            onOpenSystemSetting = { action -> sysRepo.openSystemSetting(action) },
                             onDismiss = { overlay = ActiveOverlay.NONE }
                         )
                     }
@@ -426,6 +581,8 @@ class MainActivity : ComponentActivity() {
                             dateText = dateText,
                             settings = settings,
                             notifications = displayNotifications,
+                            batteryPercent = sysSnap.batteryPercent,
+                            isCharging = sysSnap.isCharging,
                             onUnlock = { overlay = ActiveOverlay.NONE },
                             onToggleTorch = { torchOn = sysRepo.toggleTorch() },
                             onClockOffsetChange = { ox, oy ->
@@ -434,7 +591,7 @@ class MainActivity : ComponentActivity() {
                         )
                     }
 
-                    // Global Floating Island Settings Hub
+                    // Themes Studio & Engine Settings Hub
                     AnimatedVisibility(
                         visible = overlay == ActiveOverlay.SETTINGS,
                         enter = slideInVertically(initialOffsetY = { it / 3 }, animationSpec = flexibleSpring(settings.animationSpeed)) + fadeIn(),
@@ -444,8 +601,16 @@ class MainActivity : ComponentActivity() {
                             settings = settings,
                             metrics = metrics,
                             liveFps = liveFps,
+                            iconCacheKb = laminar.cacheSizeKb(),
                             onUpdateSettings = { updated ->
                                 scope.launch { prefs.saveSettings(updated) }
+                            },
+                            onOpenGameSpace = { overlay = ActiveOverlay.GAME_SPACE },
+                            onOpenPinSetup = {
+                                pinError = null
+                                pinSetupStep = 1
+                                pinFirstEntry = ""
+                                showPinSetup = true
                             },
                             onSetDefaultLauncher = { appRepo.openDefaultHomeChooser() },
                             onOpenNotificationAccess = {
@@ -481,6 +646,76 @@ class MainActivity : ComponentActivity() {
                                 appRepo.requestUninstall(activeMenuApp.packageName)
                             },
                             onDismiss = { contextMenuApp = null }
+                        )
+                    }
+
+                    // PBKDF2-SHA256 App Vault Unlock Modal
+                    if (showPinUnlock) {
+                        PinVaultDialog(
+                            title = "Unlock App Vault",
+                            subtitle = "Enter your 4-digit PIN",
+                            errorText = pinError,
+                            onPinComplete = { pin ->
+                                scope.launch {
+                                    val ok = withContext(Dispatchers.Default) {
+                                        PinVaultCrypto.verifyPin(pin, settings.vaultPinHash)
+                                    }
+                                    if (ok) {
+                                        pinError = null
+                                        vaultUnlocked = true
+                                        showPinUnlock = false
+                                    } else {
+                                        pinError = "Incorrect PIN • Try again"
+                                    }
+                                }
+                            },
+                            onDismiss = {
+                                pinError = null
+                                showPinUnlock = false
+                            }
+                        )
+                    }
+
+                    // PBKDF2-SHA256 App Vault PIN Setup / Change Modal
+                    if (showPinSetup) {
+                        PinVaultDialog(
+                            title = if (pinSetupStep == 1) "Set Vault PIN" else "Confirm Vault PIN",
+                            subtitle = if (pinSetupStep == 1) "Choose a 4-digit private PIN" else "Re-enter the same 4 digits",
+                            errorText = pinError,
+                            onPinComplete = { pin ->
+                                if (pinSetupStep == 1) {
+                                    pinFirstEntry = pin
+                                    pinError = null
+                                    pinSetupStep = 2
+                                } else if (pin == pinFirstEntry) {
+                                    scope.launch {
+                                        val hash = withContext(Dispatchers.Default) {
+                                            PinVaultCrypto.hashPin(pin)
+                                        }
+                                        prefs.saveSettings(
+                                            settings.copy(
+                                                vaultPinHash = hash,
+                                                appLockEnabled = true
+                                            )
+                                        )
+                                        pinError = null
+                                        pinFirstEntry = ""
+                                        pinSetupStep = 1
+                                        vaultUnlocked = true
+                                        showPinSetup = false
+                                    }
+                                } else {
+                                    pinError = "PINs did not match • Start again"
+                                    pinFirstEntry = ""
+                                    pinSetupStep = 1
+                                }
+                            },
+                            onDismiss = {
+                                pinError = null
+                                pinFirstEntry = ""
+                                pinSetupStep = 1
+                                showPinSetup = false
+                            }
                         )
                     }
                 }

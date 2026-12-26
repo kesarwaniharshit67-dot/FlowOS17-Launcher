@@ -6,6 +6,7 @@ import android.content.Intent
 import android.os.Build
 import android.os.Process
 import android.util.Log
+import com.flowos17.launcher.engine.BakedBlurEngine
 import com.flowos17.launcher.engine.LaminarFlowEngine
 import kotlin.system.exitProcess
 
@@ -55,7 +56,8 @@ class FlowOSApplication : Application() {
     override fun onLowMemory() {
         super.onLowMemory()
         if (::laminarEngine.isInitialized) {
-            laminarEngine.trimMemory(ComponentCallbacks2.TRIM_MEMORY_COMPLETE)
+            laminarEngine.trimMemory(ComponentCallbacks2.TRIM_MEMORY_BACKGROUND)
         }
+        BakedBlurEngine.clear()
     }
 }

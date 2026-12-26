@@ -33,6 +33,7 @@ import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.SportsEsports
 import androidx.compose.material.icons.rounded.Wallpaper
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -80,6 +81,7 @@ fun FluxHomeScreen(
     onOpenDrawer: () -> Unit,
     onOpenShelf: () -> Unit,
     onOpenControlCenter: () -> Unit,
+    onOpenGameSpace: () -> Unit,
     onOpenLockScreen: () -> Unit,
     onOpenSettings: () -> Unit,
     onUpdateSettings: (LauncherSettings) -> Unit,
@@ -243,8 +245,8 @@ fun FluxHomeScreen(
                 ) {
                     EditorChip(Icons.Rounded.Wallpaper, "Themes") { showEditorBar = false; onOpenSettings() }
                     EditorChip(Icons.Rounded.GridView, "Widgets") { showWidgetPicker = !showWidgetPicker }
+                    EditorChip(Icons.Rounded.SportsEsports, "Games") { showEditorBar = false; onOpenGameSpace() }
                     EditorChip(Icons.Rounded.Lock, "Lock") { showEditorBar = false; onOpenLockScreen() }
-                    EditorChip(Icons.Rounded.Settings, "Engine") { showEditorBar = false; onOpenSettings() }
                 }
             }
 
@@ -681,6 +683,11 @@ private fun LargeSmartFolder(
 ) {
     val contained = allApps.take(4)
     val isLarge = folder.size == FolderSize.LARGE_2X2
+    val folderHeight = when (folder.size) {
+        FolderSize.LARGE_2X2 -> 156.dp
+        FolderSize.WIDE_2X1 -> 108.dp
+        FolderSize.STANDARD_1X1 -> 84.dp
+    }
 
     Column(
         modifier = modifier,
@@ -689,7 +696,7 @@ private fun LargeSmartFolder(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(if (isLarge) 156.dp else 94.dp)
+                .height(folderHeight)
                 .flexiblePress(pressedScale = 0.94f)
                 .luminousGlass(
                     shape = LuminousShapes.FolderLarge,

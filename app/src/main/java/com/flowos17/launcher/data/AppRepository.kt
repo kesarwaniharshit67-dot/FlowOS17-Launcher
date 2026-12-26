@@ -3,6 +3,7 @@ package com.flowos17.launcher.data
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ApplicationInfo
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.drawable.Drawable
@@ -23,6 +24,7 @@ class AppRepository(
 
     suspend fun loadInstalledApps(
         hiddenPackages: Set<String> = emptySet(),
+        pinnedGames: Set<String> = emptySet(),
         badgeCounts: Map<String, Int> = emptyMap(),
         launchCounts: Map<String, Int> = emptyMap()
     ): List<AppInfo> = withContext(Dispatchers.IO) {
@@ -35,7 +37,11 @@ class AppRepository(
             emptyList()
         }
 
+        val tier = laminarEngine.deviceMetrics.value.resolvedTier
+        val targetPx = tier.iconSizePx
+        val useRgb565 = tier.useRgb565Icons
         val myPkg = context.packageName
+
         val apps = resolveInfos
             .filter { it.activityInfo != null && it.activityInfo.packageName != myPkg }
             .distinctBy { "${it.activityInfo.packageName}/${it.activityInfo.name}" }
@@ -46,11 +52,15 @@ class AppRepository(
                     val label = runCatching { info.loadLabel(pm).toString().trim() }
                         .getOrNull()
                         .takeUnless { it.isNullOrEmpty() } ?: pkg.substringAfterLast('.')
-                    val cacheKey = "$pkg/$act"
+                    val isSysGame = info.activityInfo.applicationInfo?.category == ApplicationInfo.CATEGORY_GAME
+                    val category = LaminarFlowEngine.classifyApp(pkg, label, isSysGame)
+                    val isGame = category == AppCategory.GAMES || pinnedGames.contains(pkg)
+
+                    val cacheKey = "$pkg/$act/${targetPx}_$useRgb565"
                     val cached = laminarEngine.getCachedIcon(cacheKey)
                     val iconBmp = cached?.takeIf { !it.isRecycled && it.width > 0 } ?: try {
                         val drawable = info.loadIcon(pm)
-                        drawableToBitmap(drawable, 128).also {
+                        drawableToBitmap(drawable, targetPx, useRgb565).also {
                             laminarEngine.putCachedIcon(cacheKey, it)
                         }
                     } catch (_: Throwable) {
@@ -61,10 +71,11 @@ class AppRepository(
                         packageName = pkg,
                         activityName = act,
                         label = label,
-                        category = LaminarFlowEngine.classifyApp(pkg, label),
+                        category = if (isGame) AppCategory.GAMES else category,
                         accentColor = LaminarFlowEngine.accentForPackage(pkg),
                         badgeCount = badgeCounts[pkg] ?: 0,
                         isHidden = hiddenPackages.contains(pkg),
+                        isGame = isGame,
                         launchCount = launchCounts[pkg] ?: 0,
                         iconBitmap = iconBmp
                     )
@@ -74,7 +85,7 @@ class AppRepository(
             }
             .sortedBy { it.label.lowercase() }
 
-        if (apps.isNotEmpty()) apps else fallbackDemoApps()
+        if (apps.isNotEmpty()) apps else fallbackDemoApps(pinnedGames)
     }
 
     fun launchApp(app: AppInfo): Boolean {
@@ -101,55 +112,53 @@ class AppRepository(
     }
 
     fun openAppInfo(packageName: String) {
-        try {
-            val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+        runCatching {
+            context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
                 data = Uri.parse("package:$packageName")
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK
-            }
-            context.startActivity(intent)
-        } catch (_: Throwable) {
+            })
         }
     }
 
     fun requestUninstall(packageName: String) {
-        try {
-            val intent = Intent(Intent.ACTION_DELETE).apply {
+        runCatching {
+            context.startActivity(Intent(Intent.ACTION_DELETE).apply {
                 data = Uri.parse("package:$packageName")
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK
-            }
-            context.startActivity(intent)
-        } catch (_: Throwable) {
+            })
         }
     }
 
     fun openDefaultHomeChooser() {
-        try {
-            val intent = Intent(Settings.ACTION_HOME_SETTINGS).apply {
+        val ok = runCatching {
+            context.startActivity(Intent(Settings.ACTION_HOME_SETTINGS).apply {
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK
-            }
-            context.startActivity(intent)
-        } catch (_: Throwable) {
-            try {
-                val chooser = Intent(Intent.ACTION_MAIN).apply {
+            })
+        }.isSuccess
+        if (!ok) {
+            runCatching {
+                context.startActivity(Intent(Intent.ACTION_MAIN).apply {
                     addCategory(Intent.CATEGORY_HOME)
                     flags = Intent.FLAG_ACTIVITY_NEW_TASK
-                }
-                context.startActivity(chooser)
-            } catch (_: Throwable) {
+                })
             }
         }
     }
 
-    private fun drawableToBitmap(drawable: Drawable, sizePx: Int): Bitmap {
-        val bmp = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
+    private fun drawableToBitmap(drawable: Drawable, sizePx: Int, useRgb565: Boolean): Bitmap {
+        val config = if (useRgb565) Bitmap.Config.RGB_565 else Bitmap.Config.ARGB_8888
+        val bmp = Bitmap.createBitmap(sizePx, sizePx, config)
         val canvas = Canvas(bmp)
+        if (useRgb565) {
+            canvas.drawColor(0xFF141B29.toInt())
+        }
         drawable.setBounds(0, 0, sizePx, sizePx)
         drawable.draw(canvas)
         return bmp
     }
 
     companion object {
-        fun fallbackDemoApps(): List<AppInfo> = listOf(
+        fun fallbackDemoApps(pinnedGames: Set<String> = emptySet()): List<AppInfo> = listOf(
             AppInfo("com.coloros.phone", "Main", "Phone", AppCategory.COMMUNICATION, Color(0xFF2CE59B), badgeCount = 2),
             AppInfo("com.coloros.messages", "Main", "Messages", AppCategory.COMMUNICATION, Color(0xFF39A0FF), badgeCount = 5),
             AppInfo("com.coloros.camera", "Main", "Camera", AppCategory.MEDIA, Color(0xFF4C566A)),
@@ -169,7 +178,8 @@ class AppRepository(
             AppInfo("com.phonepe.app", "Main", "PhonePe", AppCategory.FINANCE, Color(0xFF5F259F)),
             AppInfo("com.google.android.apps.maps", "Main", "Maps", AppCategory.TOOLS, Color(0xFF4285F4)),
             AppInfo("com.coloros.weather", "Main", "Weather", AppCategory.TOOLS, Color(0xFF38BDF8)),
-            AppInfo("com.supercell.clashofclans", "Main", "Clash", AppCategory.GAMES, Color(0xFFFF9F1C))
-        )
+            AppInfo("com.supercell.clashofclans", "Main", "Clash", AppCategory.GAMES, Color(0xFFFF9F1C), isGame = true),
+            AppInfo("com.dts.freefireth", "Main", "Free Fire", AppCategory.GAMES, Color(0xFFF43F5E), isGame = true)
+        ).map { if (pinnedGames.contains(it.packageName)) it.copy(isGame = true, category = AppCategory.GAMES) else it }
     }
 }

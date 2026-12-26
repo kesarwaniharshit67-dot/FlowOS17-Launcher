@@ -63,9 +63,12 @@ fun FluxLockScreen(
     notifications: List<NotificationCardItem>,
     onUnlock: () -> Unit,
     onToggleTorch: () -> Unit,
+    batteryPercent: Int = 85,
+    isCharging: Boolean = false,
     onClockOffsetChange: (Float, Float) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier
 ) {
+    val accent = remember(settings.accentColorHex) { Color(settings.accentColorHex) }
     var isAod by remember { mutableStateOf(false) }
     var dragX by remember(settings.clockOffsetX) { androidx.compose.runtime.mutableFloatStateOf(settings.clockOffsetX) }
     var dragY by remember(settings.clockOffsetY) { androidx.compose.runtime.mutableFloatStateOf(settings.clockOffsetY) }
@@ -124,7 +127,7 @@ fun FluxLockScreen(
                             .luminousGlass(
                                 shape = LuminousShapes.Pill,
                                 alphaOverride = 0.28f,
-                                accentGlow = Color(0xFF4CFFD0)
+                                accentGlow = accent
                             )
                             .clickable { isAod = !isAod }
                             .padding(horizontal = 12.dp, vertical = 5.dp)
@@ -139,6 +142,22 @@ fun FluxLockScreen(
                             )
                         }
                     }
+                    Box(
+                        modifier = Modifier
+                            .luminousGlass(
+                                shape = LuminousShapes.Pill,
+                                alphaOverride = 0.28f,
+                                accentGlow = if (isCharging) Color(0xFF34E89E) else accent
+                            )
+                            .padding(horizontal = 10.dp, vertical = 5.dp)
+                    ) {
+                        Text(
+                            text = if (isCharging) "⚡ $batteryPercent%" else "$batteryPercent%",
+                            color = if (isCharging) Color(0xFF34E89E) else Color.White.copy(alpha = 0.85f),
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
                     if (!isAod && (dragX != 0f || dragY != 0f)) {
                         Box(
                             modifier = Modifier
@@ -150,7 +169,7 @@ fun FluxLockScreen(
                                 }
                                 .padding(horizontal = 10.dp, vertical = 5.dp)
                         ) {
-                            Text("Reset", color = Color(0xFF4CFFD0), fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                            Text("Reset", color = accent, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                         }
                     }
                 }
@@ -179,7 +198,7 @@ fun FluxLockScreen(
                         style = settings.clockStyle,
                         scale = animClockScale,
                         isAod = isAod,
-                        accentColor = Color(0xFF4CFFD0)
+                        accentColor = accent
                     )
                 }
             }

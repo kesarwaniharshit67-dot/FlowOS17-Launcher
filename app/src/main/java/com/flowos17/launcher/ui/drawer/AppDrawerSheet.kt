@@ -64,6 +64,8 @@ import com.flowos17.launcher.ui.components.FloatingIslandNavBar
 fun AppDrawerSheet(
     apps: List<AppInfo>,
     settings: LauncherSettings,
+    vaultUnlocked: Boolean = false,
+    onRequestVaultUnlock: () -> Unit = {},
     onLaunchApp: (AppInfo) -> Unit,
     onToggleHideApp: (String) -> Unit,
     onDismiss: () -> Unit,
@@ -71,7 +73,7 @@ fun AppDrawerSheet(
 ) {
     val haptic = LocalHapticFeedback.current
     var query by remember { mutableStateOf("") }
-    var selectedTab by remember { mutableIntStateOf(0) } // 0 = All, 1 = Categories, 2 = Hidden
+    var selectedTab by remember { mutableIntStateOf(0) } // 0 = All, 1 = Categories, 2 = Vault
     var activeLetter by remember { mutableStateOf<Char?>(null) }
 
     val visibleApps = remember(apps, selectedTab, query, activeLetter) {
@@ -276,6 +278,27 @@ fun AppDrawerSheet(
                 }
             }
 
+            // Safe inline calculator result (e.g. "25*4" -> "= 100", zero eval!)
+            val mathResult = remember(query) { com.flowos17.launcher.engine.SafeCalc.evaluateIfMath(query) }
+            if (mathResult != null) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 4.dp)
+                        .luminousGlass(
+                            shape = LuminousShapes.CardCompact,
+                            alphaOverride = 0.62f,
+                            strongRim = true
+                        )
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(query.trim(), color = Color.White.copy(alpha = 0.72f), fontSize = 13.sp)
+                    Text("= $mathResult", color = Color(0xFF4CFFD0), fontSize = 17.sp, fontWeight = FontWeight.ExtraBold)
+                }
+            }
+
             // Bottom Floating Island Nav Pill
             Box(
                 modifier = Modifier
@@ -284,10 +307,14 @@ fun AppDrawerSheet(
                 contentAlignment = Alignment.Center
             ) {
                 FloatingIslandNavBar(
-                    items = listOf("All Apps", "Categories", "Hidden"),
+                    items = listOf("All Apps", "Categories", "Vault"),
                     selectedIndex = selectedTab,
                     onSelect = {
-                        selectedTab = it
+                        if (it == 2 && settings.appLockEnabled && !vaultUnlocked) {
+                            onRequestVaultUnlock()
+                        } else {
+                            selectedTab = it
+                        }
                         activeLetter = null
                     }
                 )
@@ -301,7 +328,6 @@ fun AppDrawerSheet(
                     .luminousGlass(
                         shape = LuminousShapes.Pill,
                         alphaOverride = 0.50f,
-                        accentGlow = Color(0xFF28D5A8),
                         strongRim = true
                     )
                     .padding(horizontal = 16.dp, vertical = 12.dp),
@@ -317,9 +343,9 @@ fun AppDrawerSheet(
                 Box(modifier = Modifier.weight(1f)) {
                     if (query.isEmpty()) {
                         Text(
-                            text = "Search apps instantly...",
+                            text = "Search apps or calculate (e.g. 25*4)...",
                             color = Color.White.copy(alpha = 0.55f),
-                            fontSize = 14.sp
+                            fontSize = 13.5.sp
                         )
                     }
                     BasicTextField(
@@ -350,7 +376,10 @@ fun AppDrawerSheet(
                         tint = Color.White.copy(alpha = 0.62f),
                         modifier = Modifier
                             .size(16.dp)
-                            .clickable { selectedTab = 2 }
+                            .clickable {
+                                if (settings.appLockEnabled && !vaultUnlocked) onRequestVaultUnlock()
+                                else selectedTab = 2
+                            }
                     )
                 }
             }

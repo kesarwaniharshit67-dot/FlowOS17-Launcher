@@ -38,8 +38,14 @@ data class LuminousConfig(
     val resolvedTier: PerformanceTier = PerformanceTier.BALANCED,
     val contourGlowEnabled: Boolean = true,
     val progressiveBlurEnabled: Boolean = true,
+    val bakedGlassEnabled: Boolean = true,
+    val glassOpacity: Float = 0.46f,
+    val blurRadius: Int = 5,
+    val accentColor: Color = Color(0xFF28D5A8),
     val darkMode: Boolean = true,
     val animationSpeed: Float = 1.0f,
+    val reducedMotion: Boolean = false,
+    val monochromeIcons: Boolean = false,
     val refreshRateHz: Float = 60f
 ) {
     val useRealBlur: Boolean
@@ -47,14 +53,24 @@ data class LuminousConfig(
             resolvedTier.enableRealBlur &&
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
 
+    val useBakedBlur: Boolean
+        get() = bakedGlassEnabled && resolvedTier.enableBakedBlur
+
     val useContourGlow: Boolean
         get() = contourGlowEnabled && resolvedTier.enableContourGlow
 
     val useTouchLight: Boolean
-        get() = resolvedTier.enableTouchLight
+        get() = resolvedTier.enableTouchLight && !reducedMotion
 
     val useParticles: Boolean
-        get() = resolvedTier.enableParticles
+        get() = resolvedTier.enableParticles && !reducedMotion
+
+    val activeGlassPipelineName: String
+        get() = when {
+            useRealBlur -> "GPU RenderEffect + Baked"
+            useBakedBlur -> "Baked 9KB StackBlur"
+            else -> "Solid Acrylic Lite"
+        }
 
     val surfaceBaseColor: Color
         get() = if (darkMode) Color(0xFF141923) else Color(0xFFF3F6FB)
@@ -79,59 +95,52 @@ fun ProvideLuminousEngine(
 }
 
 /**
- * ColorOS 17 Living Flow Material:
- * - Frosted Liquid Acrylic base with subtle specular gradient
- * - Sharp top highlight edge & soft bottom reflection
- * - Optional Contour Glow accent rim
- * - Graceful zero-blur fallback for mid-range & budget devices
+ * Dual-Pipeline Liquid Acrylic glass modifier:
+ * - Uses remembered vertical specular gradient + top rim + bottom reflection + contour glow
+ * - Automatically adjusts opacity from user's Themes Studio slider & device RAM tier
+ * - Skips heavy offscreen shadows on 2GB RAM Hyper-Lite mode to stay locked at 60fps+
  */
 fun Modifier.luminousGlass(
     shape: Shape = RoundedCornerShape(26.dp),
     tint: Color = Color.Unspecified,
     alphaOverride: Float? = null,
-    accentGlow: Color = Color(0xFF7BE8D0),
+    accentGlow: Color = Color.Unspecified,
     elevation: Dp = 8.dp,
     borderWidth: Dp = 1.dp,
     strongRim: Boolean = false
 ): Modifier = composed {
     val cfg = LocalLuminousConfig.current
-    val baseAlpha = alphaOverride ?: when {
-        cfg.darkMode && cfg.useRealBlur -> 0.34f
-        cfg.darkMode && cfg.resolvedTier == PerformanceTier.BALANCED -> 0.50f
-        cfg.darkMode -> 0.72f
-        cfg.useRealBlur -> 0.48f
-        cfg.resolvedTier == PerformanceTier.BALANCED -> 0.64f
-        else -> 0.84f
-    }
+    val resolvedAccent = if (accentGlow != Color.Unspecified) accentGlow else cfg.accentColor
+    val baseAlpha = (alphaOverride ?: cfg.glassOpacity).coerceIn(0.18f, 0.92f)
 
     val resolvedTint = if (tint != Color.Unspecified) tint else cfg.surfaceBaseColor
-    val topHighlightAlpha = if (strongRim) 0.42f else if (cfg.darkMode) 0.24f else 0.78f
+    val topHighlightAlpha = if (strongRim) 0.44f else if (cfg.darkMode) 0.24f else 0.80f
     val bottomReflectionAlpha = if (cfg.darkMode) 0.08f else 0.36f
 
     val bgBrush = remember(resolvedTint, baseAlpha, cfg.darkMode) {
         Brush.verticalGradient(
             colors = listOf(
-                Color.White.copy(alpha = if (cfg.darkMode) 0.14f else 0.62f),
+                Color.White.copy(alpha = if (cfg.darkMode) 0.14f else 0.64f),
                 resolvedTint.copy(alpha = baseAlpha),
-                resolvedTint.copy(alpha = (baseAlpha + 0.09f).coerceAtMost(0.92f))
+                resolvedTint.copy(alpha = (baseAlpha + 0.10f).coerceAtMost(0.94f))
             )
         )
     }
 
-    val borderBrush = remember(cfg.useContourGlow, cfg.darkMode, accentGlow, topHighlightAlpha, bottomReflectionAlpha) {
+    val borderBrush = remember(cfg.useContourGlow, cfg.darkMode, resolvedAccent, topHighlightAlpha, bottomReflectionAlpha) {
         if (cfg.useContourGlow) {
             Brush.verticalGradient(
                 colors = listOf(
                     Color.White.copy(alpha = topHighlightAlpha),
-                    accentGlow.copy(alpha = if (strongRim) 0.45f else 0.18f),
+                    resolvedAccent.copy(alpha = if (strongRim) 0.52f else 0.22f),
                     Color.White.copy(alpha = bottomReflectionAlpha)
                 )
             )
         } else {
             Brush.verticalGradient(
                 colors = listOf(
-                    Color.White.copy(alpha = if (cfg.darkMode) 0.16f else 0.50f),
-                    Color.White.copy(alpha = if (cfg.darkMode) 0.05f else 0.22f)
+                    Color.White.copy(alpha = if (cfg.darkMode) 0.18f else 0.52f),
+                    Color.White.copy(alpha = if (cfg.darkMode) 0.06f else 0.22f)
                 )
             )
         }
@@ -143,7 +152,7 @@ fun Modifier.luminousGlass(
             shape = shape,
             clip = false,
             ambientColor = Color.Black.copy(alpha = if (cfg.darkMode) 0.35f else 0.10f),
-            spotColor = accentGlow.copy(alpha = if (cfg.useContourGlow) 0.22f else 0.06f)
+            spotColor = resolvedAccent.copy(alpha = if (cfg.useContourGlow) 0.24f else 0.06f)
         )
     } else {
         Modifier
@@ -157,8 +166,8 @@ fun Modifier.luminousGlass(
 }
 
 /**
- * Applies real GPU progressive blur on API 31+ when running Flagship tier.
- * Automatically no-ops on mid-range / budget tiers to save ~30% GPU rendering load.
+ * Optional live GPU progressive blur (API 31+ Flagship only).
+ * Android 10/11/12 & 2GB RAM phones automatically use BakedBlurEngine (~9KB RAM).
  */
 fun Modifier.luminousBackdropBlur(radiusDp: Float): Modifier = composed {
     val cfg = LocalLuminousConfig.current
@@ -184,12 +193,11 @@ fun Modifier.luminousBackdropBlur(radiusDp: Float): Modifier = composed {
 }
 
 /**
- * ColorOS 17 Touch-Following Light:
- * Paints a soft localized glow at the exact contact point where the finger touches.
+ * Zero-allocation Touch-Following Light radial spot at finger coordinates.
  */
 fun Modifier.touchFollowingLight(
     glowColor: Color = Color.White,
-    radiusPx: Float = 260f,
+    radiusPx: Float = 240f,
     maxAlpha: Float = 0.22f
 ): Modifier = composed {
     val cfg = LocalLuminousConfig.current
@@ -228,14 +236,10 @@ fun Modifier.touchFollowingLight(
         }
 }
 
-/**
- * Continuous rounded rectangle helper aligned to ColorOS 17 G2 continuity aesthetics.
- */
 object LuminousShapes {
     val CardLarge = RoundedCornerShape(30.dp)
     val CardMedium = RoundedCornerShape(24.dp)
     val CardCompact = RoundedCornerShape(18.dp)
     val Pill = RoundedCornerShape(999.dp)
     val FolderLarge = RoundedCornerShape(26.dp)
-    val PanelSheet = RoundedCornerShape(topStart = 36.dp, topEnd = 36.dp)
 }
