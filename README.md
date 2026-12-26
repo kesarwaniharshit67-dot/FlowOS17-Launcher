@@ -10,6 +10,15 @@ A native Android OS Launcher (Kotlin + Jetpack Compose + Material 3) modeled on 
 
 > **Download Signed APK (2.3 MB)**: [FlowOS17-Launcher-v17.1.0-Android10plus-2GB.apk (Google Drive)](https://drive.google.com/file/d/1vQR3uUQEJYjs53RGoA77ED7E62JZB_a6/view) • [GitHub Release v17.1.0](https://github.com/kesarwaniharshit67-dot/FlowOS17-Launcher/releases/tag/v17.1.0)
 
+## Project Goal & Vision
+
+The core goal of **FlowOS 17.1** is to **democratize flagship Android UX**: bringing ColorOS 17-grade **Living Flow Design**, real glassmorphism, spring-physics animations, an AI Game Space, Control Center, Lock Screen, and deep visual customization to **Android 10+ and entry-level ≤2GB RAM devices**—without lag, heavy memory overhead, or cloud bloat.
+
+- **Flagship Visuals on Budget Hardware**: Instead of stripping away blur and glass effects on older or low-RAM phones, FlowOS 17.1 uses a **Dual-Pipeline Glass Engine**—GPU `RenderEffect` on API 31+ flagships and a pure-Kotlin **48×96 `RGB_565` Baked StackBlur** (~9 KB per backdrop) on Android 10+ / ≤2GB RAM devices.
+- **Strict Memory & Battery Discipline**: Auto-detects ≤3.2GB RAM / low-RAM devices and switches to `RGB_565` 88px icons (50% less RAM), a 6 MB LRU cache, `android:largeHeap="false"`, and lifecycle-aware animation/FPS pausing when backgrounded.
+- **Honest, Zero-Root Optimization**: Built to be transparent—**AI Game Space** trims FlowOS's own LRU and baked blur caches before launching games so Android can allocate more free RAM, without fake root CPU overclocking or kernel process-killing claims.
+- **Privacy-First & Fully Open**: 100% offline-first with zero ads, zero telemetry, a **PBKDF2-SHA256** PIN-locked App Vault, and open-source **MIT** licensing so any developer can inspect, fork, and build upon it.
+
 ## Core Engines
 
 1. **Dual-Pipeline Luminous Rendering Engine** (`engine/LuminousRenderingEngine.kt`, `engine/BakedBlurEngine.kt`)
